@@ -1,0 +1,22 @@
+# Environment variables and secrets
+.env
+.env.*
+
+# Python virtual environments
+.venv/
+.venv_old/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local databases and vector storage
+*.db
+chroma_db/
+
+# Uploaded HR documents
+data/documents/
+
+# Model cache
+.cache/
