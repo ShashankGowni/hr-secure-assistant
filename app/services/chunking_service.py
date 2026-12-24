@@ -29,6 +29,9 @@ def chunk_text(
         if chunk:
             chunks.append(chunk)
 
+        if end >= text_length:
+            break
+
         # Move forward while keeping some overlapping text
         start += chunk_size - chunk_overlap
 

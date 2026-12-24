@@ -9,6 +9,16 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.role import Role
 
+
+def get_role_name(db: Session, employee: Employee) -> str | None:
+    role = db.query(Role).filter(Role.id == employee.role_id).first()
+    return role.name if role else None
+
+
+def is_hr(db: Session, employee: Employee) -> bool:
+    return get_role_name(db, employee) == "HR"
+
+
 password_hash = PasswordHash.recommended()
 
 SECRET_KEY = settings.SECRET_KEY
@@ -52,35 +62,32 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
 def get_current_employee(
     token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     payload = verify_access_token(token)
-
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token"
+            detail="Invalid or expired token",
         )
 
     employee_id = payload.get("sub")
-
-    if not employee_id:
+    try:
+        employee_id_int = int(employee_id)
+    except (TypeError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token"
+            detail="Invalid token",
         )
 
-    employee = db.query(Employee).filter(
-        Employee.id == int(employee_id)
-    ).first()
-
+    employee = db.query(Employee).filter(Employee.id == employee_id_int).first()
     if not employee or not employee.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Employee not found or inactive"
+            detail="Employee not found or inactive",
         )
-
     return employee
+
 
 
 def require_roles(*allowed_roles: str):

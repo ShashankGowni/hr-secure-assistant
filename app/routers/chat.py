@@ -1,87 +1,94 @@
+import logging
 
-import os
-import shutil
-
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_employee
 from app.database.connection import get_db
-from app.core.security import get_current_employee, require_roles
 from app.models.employee import Employee
-from app.models.document import Document
-from app.services.document_service import get_accessible_documents
-from app.services.ingestion_service import ingest_document
+from app.schemas.chat import (
+    ChatRequest,
+    ChatResponse,
+    ChatSessionResponse,
+)
+from app.services import chat_history_service
+from app.services.rag_service import answer_hr_question
 
-router = APIRouter(prefix="/documents", tags=["Documents"])
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/chat", tags=["Chat"])
 
 
-@router.get("/")
-def list_documents(
+@router.post("/ask", response_model=ChatResponse)
+def ask_hr_question(
+    request: ChatRequest,
+    db: Session = Depends(get_db),
     current_employee: Employee = Depends(get_current_employee),
-    db: Session = Depends(get_db)
 ):
-    return get_accessible_documents(db, current_employee)
+    question = (request.question or "").strip()
+    if len(question) < 2 or len(question) > 1000:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Question must be between 2 and 1000 characters",
+        )
 
-
-@router.post("/upload")
-def upload_document(
-    title: str = Form(...),
-    category: str = Form(...),
-    country: str = Form(...),
-    allowed_role: str = Form(...),
-    file: UploadFile = File(...),
-    current_employee: Employee = Depends(require_roles("HR")),
-    db: Session = Depends(get_db)
-):
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
-
-    if file.content_type != "application/pdf":
-        raise HTTPException(status_code=400, detail="Invalid PDF content type")
-
-    if allowed_role not in ["HR", "Employee", "Manager", "All"]:
-        raise HTTPException(status_code=400, detail="Invalid allowed role")
-
-    upload_dir = "data/documents"
-    os.makedirs(upload_dir, exist_ok=True)
-
-    safe_filename = os.path.basename(file.filename)
-    file_path = os.path.join(upload_dir, safe_filename)
-
+    session = chat_history_service.get_or_create_session(
+        db, current_employee, request.session_id
+    )
     try:
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        document = Document(
-            title=title,
-            file_name=safe_filename,
-            category=category,
-            country=country,
-            allowed_role=allowed_role,
-            is_active=True
+        result = answer_hr_question(
+            db=db,
+            employee=current_employee,
+            question=question,
         )
-
-        db.add(document)
-        db.commit()
-        db.refresh(document)
-
-        result = ingest_document(
-            file_path=file_path,
-            document_id=document.id
-        )
-
-        return {
-            "message": "Document uploaded and indexed successfully",
-            "document_id": document.id,
-            "ingestion": result
-        }
-
+        answer = result["answer"]
+        sources = result["sources"]
     except Exception as error:
+        # Never log the question, retrieved context, or raw exception text.
+        logger.warning("Chat request failed (%s)", type(error).__name__)
         db.rollback()
         raise HTTPException(
-            status_code=500,
-            detail=f"Document ingestion failed: {str(error)}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to process your question right now",
         )
 
-    finally:
-        file.file.close()
+    chat_history_service.add_message(
+        db, current_employee, session, "user", question
+    )
+    chat_history_service.add_message(
+        db, current_employee, session, "assistant", answer, sources
+    )
+    return {
+        "session_id": session.id,
+        "answer": answer,
+        "sources": sources,
+    }
+
+
+@router.get("/sessions", response_model=list[ChatSessionResponse])
+def get_my_chat_sessions(
+    db: Session = Depends(get_db),
+    current_employee: Employee = Depends(get_current_employee),
+):
+    sessions = chat_history_service.list_sessions(db, current_employee)
+    return [chat_history_service.to_session_response(s) for s in sessions]
+
+
+@router.delete("/sessions/{session_id}")
+def delete_my_chat_session(
+    session_id: int,
+    db: Session = Depends(get_db),
+    current_employee: Employee = Depends(get_current_employee),
+):
+    deleted = chat_history_service.delete_session(db, current_employee, session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"message": "Chat session deleted", "session_id": session_id}
+
+
+@router.delete("/history")
+def clear_my_chat_history(
+    db: Session = Depends(get_db),
+    current_employee: Employee = Depends(get_current_employee),
+):
+    chat_history_service.clear_history(db, current_employee)
+    return {"message": "Chat history cleared"}

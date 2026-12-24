@@ -6,6 +6,9 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     GEMINI_API_KEY: str
     API_URL: str = "http://127.0.0.1:8000"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_TIMEOUT_SECONDS: float = 30.0
+    GEMINI_MAX_RETRIES: int = 2
 
     model_config = SettingsConfigDict(env_file=".env")
 
