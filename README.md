@@ -98,6 +98,19 @@ docker compose up --build
 
 `docker-compose.yml` starts PostgreSQL and the API. Copy `.env.example` to `.env` and set a strong `POSTGRES_PASSWORD` and `SECRET_KEY` first. The Streamlit frontend can be run locally against the containerized API by setting `API_URL=http://127.0.0.1:8000`.
 
+## Deploying to Railway (low-RAM free tier)
+
+Railway's Free plan caps each service at 0.5 GB RAM, so set **`EMBEDDING_BACKEND=gemini`** to avoid loading the local `sentence-transformers`/torch model. Required steps:
+
+1. Create a Railway project from this GitHub repo; add the **Postgres** plugin (`DATABASE_URL` is injected automatically).
+2. Add a **Volume** mounted at `/app/chroma_db` and another at `/app/data/documents`; set `CHROMA_PATH=/app/chroma_db`, `DOCUMENTS_DIR=/app/data/documents`.
+3. Set `SECRET_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `EMBEDDING_BACKEND=gemini`, `GEMINI_EMBEDDING_MODEL=gemini-embedding-001` in the API service variables (no `.env` file needed).
+4. `Dockerfile` / `railway.json` bind to Railway's injected `PORT` and use `/db-health` as the healthcheck.
+5. For the frontend, add a second service from the same repo with start command `streamlit run app/frontend/main.py --server.address 0.0.0.0 --server.port $PORT` and `API_URL` pointing to the API's public Railway domain.
+6. Seed `roles` (`Employee`, `Manager`, `HR`) and an initial HR user, then upload PDFs from the HR UI so Chroma is indexed with access metadata.
+
+*Note:* switching `EMBEDDING_BACKEND` later requires reindexing documents so all vectors use the same embedding model/dimensions.
+
 ## Production readiness checklist
 
 - Replace `Base.metadata.create_all()` with Alembic migrations.

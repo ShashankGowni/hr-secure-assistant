@@ -47,6 +47,41 @@ class PipelineTests(unittest.TestCase):
             if os.path.exists(path):
                 os.remove(path)
 
+    def test_gemini_embedding_backend_avoids_local_model(self):
+        from unittest.mock import MagicMock
+
+        from app.core.config import settings
+        from app.services import embedding_service
+
+        fake_response = MagicMock()
+        fake_response.embeddings = [MagicMock(values=[0.1] * 8), MagicMock(values=[0.2] * 8)]
+        fake_client = MagicMock()
+        fake_client.models.embed_content.return_value = fake_response
+
+        original_backend = settings.EMBEDDING_BACKEND
+        original_client = embedding_service._gemini_client
+        try:
+            settings.EMBEDDING_BACKEND = "gemini"
+            embedding_service._gemini_client = fake_client
+            result = embedding_service.generate_embeddings([
+                {"content": "Policy A"}, {"content": "Policy B"}
+            ])
+            self.assertEqual(len(result), 2)
+            self.assertEqual(result[0]["embedding"], [0.1] * 8)
+            self.assertEqual(
+                fake_client.models.embed_content.call_args.kwargs["config"].task_type,
+                "RETRIEVAL_DOCUMENT",
+            )
+            query = embedding_service.generate_query_embedding("Leave days?")
+            self.assertEqual(query, [0.1] * 8)
+            self.assertEqual(
+                fake_client.models.embed_content.call_args.kwargs["config"].task_type,
+                "RETRIEVAL_QUERY",
+            )
+        finally:
+            settings.EMBEDDING_BACKEND = original_backend
+            embedding_service._gemini_client = original_client
+
     def test_llm_fallback_on_error(self):
         original_client = llm_service._client
         llm_service._client = None
