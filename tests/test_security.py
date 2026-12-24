@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import tests.support  # noqa: F401 - installs offline stubs before app imports
 from app.models.document import Document
 from app.services import vector_store_service
 from tests.support import build_test_environment, make_pdf_bytes

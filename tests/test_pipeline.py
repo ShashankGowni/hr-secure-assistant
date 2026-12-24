@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import tests.support  # noqa: F401 - installs offline stubs before app imports
 from app.core.config import settings
 from app.services.chunking_service import chunk_text
 from app.services.document_service import extract_text_from_pdf

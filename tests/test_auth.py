@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+import tests.support  # noqa: F401 - installs offline stubs before app imports
 from app.core.security import hash_password
 from tests.support import build_test_environment
 

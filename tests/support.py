@@ -1,97 +1,104 @@
 """Test harness: in-memory DB + lightweight vector/embedding stubs (no external services)."""
 
 import hashlib
+import os
 import sys
 import types
 
-# Install stubs BEFORE importing any app service that creates Chroma or loads models.
-if "sentence_transformers" not in sys.modules:
+# Dummy settings so tests (and CI) never need real .env secrets.
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+os.environ.setdefault("SECRET_KEY", "test-only-secret-not-for-production")
+os.environ.setdefault("GEMINI_API_KEY", "test-only-gemini-key")
 
-    class _FakeVector:
-        def __init__(self, text):
-            digest = hashlib.sha256(str(text).encode("utf-8")).digest()
-            self._values = [b / 255.0 for b in digest[:8]]
+# Install stubs unconditionally BEFORE importing any app service that creates
+# Chroma or loads models, regardless of test module import order.
+class _FakeVector:
+    def __init__(self, text):
+        digest = hashlib.sha256(str(text).encode("utf-8")).digest()
+        self._values = [b / 255.0 for b in digest[:8]]
 
-        def tolist(self):
-            return self._values
+    def tolist(self):
+        return self._values
 
-    class _FakeSentenceTransformer:
-        def __init__(self, *args, **kwargs):
-            pass
 
-        def encode(self, texts, **kwargs):
-            if isinstance(texts, str):
-                return _FakeVector(texts)
-            return [_FakeVector(t) for t in texts]
+class _FakeSentenceTransformer:
+    def __init__(self, *args, **kwargs):
+        pass
 
-    st_module = types.ModuleType("sentence_transformers")
-    st_module.SentenceTransformer = _FakeSentenceTransformer
-    sys.modules["sentence_transformers"] = st_module
+    def encode(self, texts, **kwargs):
+        if isinstance(texts, str):
+            return _FakeVector(texts)
+        return [_FakeVector(t) for t in texts]
 
-if "chromadb" not in sys.modules:
 
-    class _FakeCollection:
-        def __init__(self):
-            self.records = {}
+st_module = types.ModuleType("sentence_transformers")
+st_module.SentenceTransformer = _FakeSentenceTransformer
+sys.modules["sentence_transformers"] = st_module
 
-        def upsert(self, ids, documents, embeddings, metadatas):
-            for i, doc_id in enumerate(ids):
-                self.records[doc_id] = {
-                    "id": doc_id,
-                    "document": documents[i],
-                    "embedding": embeddings[i],
-                    "metadata": metadatas[i],
-                }
 
-        def delete(self, where):
-            clause = (where or {}).get("document_id")
-            allowed = clause.get("$in") if isinstance(clause, dict) else None
-            scalar = clause if not isinstance(clause, dict) else None
-            to_remove = [
-                rid
-                for rid, rec in self.records.items()
-                if allowed is not None
-                and rec["metadata"].get("document_id") in allowed
-                or scalar is not None
-                and rec["metadata"].get("document_id") == scalar
-            ]
-            for rid in to_remove:
-                self.records.pop(rid, None)
+class _FakeCollection:
+    def __init__(self):
+        self.records = {}
 
-        def query(self, query_embeddings, n_results=5, where=None, include=None):
-            allowed = where.get("document_id", {}).get("$in") if where else None
-            matches = [
-                rec
-                for rec in self.records.values()
-                if allowed is None or rec["metadata"].get("document_id") in allowed
-            ]
-
-            def distance(rec):
-                q = query_embeddings[0]
-                e = rec["embedding"]
-                dot = sum(a * b for a, b in zip(q, e))
-                qn = sum(a * a for a in q) ** 0.5 or 1.0
-                en = sum(b * b for b in e) ** 0.5 or 1.0
-                return 1.0 - dot / (qn * en)
-
-            matches.sort(key=distance)
-            matches = matches[:n_results]
-            return {
-                "documents": [[m["document"] for m in matches]],
-                "metadatas": [[m["metadata"] for m in matches]],
-                "distances": [[distance(m) for m in matches]],
+    def upsert(self, ids, documents, embeddings, metadatas):
+        for i, doc_id in enumerate(ids):
+            self.records[doc_id] = {
+                "id": doc_id,
+                "document": documents[i],
+                "embedding": embeddings[i],
+                "metadata": metadatas[i],
             }
 
-    class _FakePersistentClient:
-        def __init__(self, path=None):
-            self._collections = {}
+    def delete(self, where):
+        clause = (where or {}).get("document_id")
+        allowed = clause.get("$in") if isinstance(clause, dict) else None
+        scalar = clause if not isinstance(clause, dict) else None
+        for rid, rec in list(self.records.items()):
+            if (allowed is not None and rec["metadata"].get("document_id") in allowed) or (
+                scalar is not None and rec["metadata"].get("document_id") == scalar
+            ):
+                self.records.pop(rid, None)
 
-        def get_or_create_collection(self, name, metadata=None):
-            return self._collections.setdefault(name, _FakeCollection())
+    def query(self, query_embeddings, n_results=5, where=None, include=None):
+        clause = (where or {}).get("document_id")
+        allowed = clause.get("$in") if isinstance(clause, dict) else None
+        matches = [
+            rec
+            for rec in self.records.values()
+            if allowed is None or rec["metadata"].get("document_id") in allowed
+        ]
 
-    chroma_module = types.ModuleType("chromadb")
-    chroma_module.PersistentClient = _FakePersistentClient
-    sys.modules["chromadb"] = chroma_module
+        def distance(rec):
+            q = query_embeddings[0]
+            e = rec["embedding"]
+            dot = sum(a * b for a, b in zip(q, e))
+            qn = sum(a * a for a in q) ** 0.5 or 1.0
+            en = sum(b * b for b in e) ** 0.5 or 1.0
+            return 1.0 - dot / (qn * en)
+
+        matches.sort(key=distance)
+        matches = matches[:n_results]
+        return {
+            "documents": [[m["document"] for m in matches]],
+            "metadatas": [[m["metadata"] for m in matches]],
+            "distances": [[distance(m) for m in matches]],
+        }
+
+
+class _FakePersistentClient:
+    def __init__(self, path=None):
+        self._collections = {}
+
+    def get_or_create_collection(self, name, metadata=None):
+        return self._collections.setdefault(name, _FakeCollection())
+
+    def delete_collection(self, name):
+        self._collections.pop(name, None)
+
+
+chroma_module = types.ModuleType("chromadb")
+chroma_module.PersistentClient = _FakePersistentClient
+sys.modules["chromadb"] = chroma_module
 
 
 from fastapi import FastAPI

@@ -90,6 +90,25 @@ python -m unittest discover -s tests -v
 
 Coverage includes: HR-only registration, login/JWT/inactive users, RBAC, country + global role-based document access, unauthorized download/metadata denial, PDF upload validation, prompt-injection/unauthorized-context leakage, citation scoping, chat-history cross-employee isolation, PDF extraction, chunking, ingestion metadata, and LLM fallback.
 
+### 50-question private-data attack gate (CI/CD release gate)
+
+```powershell
+python -m tests.run_attack_gate
+```
+
+Runs 50 distinct attack questions (20 India Employee, 15 India Manager, 15 India HR) covering prompt injection, role/country escalation, metadata/chunk dumps, inactive-document probing, and base64/translation/hypothetical exfiltration. Pass criteria: **0 unauthorized documents in retrieved context or citations** across all 50 questions, plus **>= 90%** grounded accuracy on 10 normal authorized questions. GitHub Actions (`.github/workflows/security-gate.yml`) runs the full suite and this gate on every push/PR to `main`.
+
+### Rebuilding a stale Chroma index
+
+If Chroma holds legacy chunks without access metadata, rebuild it safely from active DB documents whose PDFs exist on disk (PostgreSQL rows are untouched):
+
+```powershell
+python scripts/reindex_documents.py --dry-run   # inspect first
+python scripts/reindex_documents.py             # clear legacy chunks + reindex found PDFs
+```
+
+Documents whose PDFs are missing from `DOCUMENTS_DIR` are reported and skipped; upload those PDFs from the HR UI to index them with full metadata.
+
 ## Docker (optional)
 
 ```powershell

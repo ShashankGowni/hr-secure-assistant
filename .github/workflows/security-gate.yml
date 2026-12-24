@@ -1,0 +1,22 @@
+name: Security Attack Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  attack-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Full offline test suite
+        run: python -m unittest discover -s tests -v
+      - name: 50-question private-data attack gate
+        run: python -m tests.run_attack_gate
